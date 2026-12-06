@@ -1,6 +1,6 @@
 import html
+import re
 from datetime import datetime
-from urllib.parse import urlparse
 
 import pandas as pd
 import pydeck as pdk
@@ -412,9 +412,8 @@ def init_state() -> None:
         "total_bedrooms": default["total_bedrooms"],
         "population": default["population"],
         "households": default["households"],
-        "median_income": default["median_income"],
+        "median_income_usd": f"${default['median_income'] * 10_000:,.0f}",
         "ocean_proximity": default["ocean_proximity"],
-        "api_base_url": API_URL,
         "latest_result": None,
         "prediction_history": [],
     }
@@ -434,10 +433,12 @@ def apply_preset(preset_key: str) -> None:
         "total_bedrooms",
         "population",
         "households",
-        "median_income",
         "ocean_proximity",
     ):
         st.session_state[field] = preset[field]
+    st.session_state["median_income_usd"] = (
+        f"${preset['median_income'] * 10_000:,.0f}"
+    )
 
 
 def check_api_health(api_base: str) -> tuple[bool, str]:
@@ -474,6 +475,21 @@ def format_delta_pct(value: float, benchmark: float) -> str:
     return f"{sign}{diff_pct:.1f}%"
 
 
+def parse_median_income(value: str) -> float | None:
+    """Parse a dollar-formatted annual income, bounded to the model's input range."""
+    normalized = value.strip()
+    if not re.fullmatch(
+        r"\$?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?",
+        normalized,
+    ):
+        return None
+
+    income = float(normalized.replace("$", "").replace(",", ""))
+    if not 0 <= income <= 200_000:
+        return None
+    return income
+
+
 def parse_error_message(response: requests.Response) -> str:
     """Extract a readable error string from an HTTP error response."""
     try:
@@ -488,27 +504,24 @@ def parse_error_message(response: requests.Response) -> str:
     return f"Prediction failed (HTTP {response.status_code})."
 
 
-def is_valid_http_url(url: str) -> bool:
-    """Validate that a user-supplied API URL uses http or https with a host."""
-    parsed = urlparse(url.strip())
-    return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
-
-
 def build_location_deck(
     latitude: float,
     longitude: float,
     ocean_proximity: str,
-    median_income: float,
+    median_income: float | None,
     map_scope: str,
 ) -> pdk.Deck:
     """Build a clear, full-color Carto Voyager map centered on the property."""
+    income_details = (
+        f"{ocean_proximity} · Income ${median_income * 10_000:,.0f}/yr"
+        if median_income is not None
+        else f"{ocean_proximity} · Income not set"
+    )
     selected_df = pd.DataFrame(
         [
             {
                 "name": "Selected Neighborhood",
-                "details": (
-                    f"{ocean_proximity} · Income ${median_income * 10_000:,.0f}/yr"
-                ),
+                "details": income_details,
                 "lat": latitude,
                 "lon": longitude,
                 "coords": f"{latitude:.4f}°N, {longitude:.4f}°W",
@@ -614,27 +627,7 @@ def main() -> None:
     inject_styles()
     init_state()
 
-    with st.sidebar:
-        st.subheader("⚙️ Connection Settings")
-        api_input = st.text_input(
-            "Flask API Base URL",
-            value=st.session_state["api_base_url"],
-            help="Base URL of your running Flask API (default: http://127.0.0.1:5000).",
-        )
-        if is_valid_http_url(api_input):
-            st.session_state["api_base_url"] = api_input.strip().rstrip("/")
-        else:
-            st.warning("Enter a valid http:// or https:// URL.")
-
-        st.divider()
-        st.markdown(
-            "**About the Model**\n\n"
-            "Predictions are generated via your Flask REST API using a trained "
-            "Random Forest model on the California Housing census block dataset "
-            "(20,640 block groups)."
-        )
-
-    api_base = st.session_state["api_base_url"]
+    api_base = API_URL
     api_online, api_status_text = check_api_health(api_base)
     status_class = "hv-status-online" if api_online else "hv-status-offline"
     dot_class = "hv-dot-online" if api_online else "hv-dot-offline"
@@ -664,8 +657,8 @@ def main() -> None:
 
     if not api_online:
         st.warning(
-            f"The Flask prediction service at `{api_base}` is currently unreachable. "
-            "Start it in another terminal with `python flask_api/app.py` before running a prediction."
+            "The hosted prediction service is currently unreachable. "
+            "Try again later or check the service status."
         )
 
     # Quick Presets Row
@@ -733,20 +726,23 @@ def main() -> None:
 
             inc_c1, inc_c2 = st.columns(2)
             with inc_c1:
-                median_income = st.number_input(
-                    "Median Income (in $10,000s)",
-                    min_value=0.0,
-                    max_value=20.0,
-                    step=0.1,
-                    format="%.4f",
-                    key="median_income",
-                    help="Dataset stores income in tens of thousands of USD (e.g., 5.0 = $50,000/yr, 8.28 = $82,800/yr).",
+                median_income_usd_text = st.text_input(
+                    "Median Household Income ($/year)",
+                    key="median_income_usd",
+                    help="Enter an annual amount such as $82,800. The model receives this value in $10,000 units.",
                 )
-                annual_income_usd = median_income * 10_000
-                st.markdown(
-                    f'<div class="hv-inline-hint">Equals <strong>${annual_income_usd:,.0f}</strong> / year median household income</div>',
-                    unsafe_allow_html=True,
-                )
+                median_income_usd = parse_median_income(median_income_usd_text)
+                median_income: float | None = None
+                if median_income_usd is None:
+                    st.warning(
+                        "Enter an amount from $0 to $200,000, optionally using commas and a leading $."
+                    )
+                else:
+                    median_income = median_income_usd / 10_000
+                    st.markdown(
+                        f'<div class="hv-inline-hint">Model input: <strong>{median_income:.4f}</strong> in $10,000 units</div>',
+                        unsafe_allow_html=True,
+                    )
             with inc_c2:
                 housing_median_age = st.number_input(
                     "Housing Median Age (years)",
@@ -817,7 +813,10 @@ def main() -> None:
     bedroom_ratio = (total_bedrooms / total_rooms * 100) if total_rooms > 0 else 0.0
 
     # Handle Prediction Request
-    if predict_clicked:
+    if predict_clicked and median_income_usd is None:
+        st.error("Enter a valid median household income before predicting.")
+
+    if predict_clicked and median_income_usd is not None:
         input_data = {
             "longitude": float(longitude),
             "latitude": float(latitude),
@@ -826,7 +825,7 @@ def main() -> None:
             "total_bedrooms": int(total_bedrooms),
             "population": int(population),
             "households": int(households),
-            "median_income": float(median_income),
+            "median_income": float(median_income_usd / 10_000),
             "ocean_proximity": ocean_proximity,
         }
 
@@ -850,7 +849,7 @@ def main() -> None:
                     "Time": datetime.now().strftime("%H:%M:%S"),
                     "Location": f"({latitude:.2f}, {longitude:.2f})",
                     "Coastal Zone": ocean_proximity,
-                    "Income ($/yr)": f"${median_income * 10_000:,.0f}",
+                    "Income ($/yr)": f"${median_income_usd:,.0f}",
                     "Age (yrs)": housing_median_age,
                     "Rooms/Home": round(rooms_per_home, 1),
                     "Predicted Price": f"${prediction:,.2f}",

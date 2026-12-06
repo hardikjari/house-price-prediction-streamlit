@@ -2,7 +2,7 @@
 
 A Streamlit application for estimating median house values for California census block groups. The interface provides neighborhood presets, customizable property and demographic inputs, a live California map, price tier comparisons, and recent prediction history.
 
-The app sends requests to a Flask prediction API. It uses a hosted API by default and can also connect to a local API or another compatible REST endpoint.
+The app sends requests to a hosted Flask prediction API.
 
 ![Streamlit](https://img.shields.io/badge/Streamlit-UI-ff4b4b)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-blue)
@@ -16,7 +16,6 @@ The app sends requests to a Flask prediction API. It uses a hosted API by defaul
 - Compare predictions with California and coastal-zone median reference values
 - Display estimated value tiers and a comparison with the $500,001 dataset cap
 - Review recent predictions and derived metrics such as rooms per home
-- Configure the prediction API URL from the Streamlit sidebar
 - Check API health and model readiness before making a prediction
 
 ## Tech Stack
@@ -34,6 +33,8 @@ The app sends requests to a Flask prediction API. It uses a hosted API by defaul
 2. Streamlit sends the values to `POST /predict`.
 3. The API processes the values and returns a `predicted_house_price`.
 4. Streamlit displays the estimate, market comparison, map, and prediction history.
+
+The UI accepts median household income as an annual dollar amount (for example, `$82,800`) and converts it to the dataset's `$10,000` units before sending the request.
 
 The app sends this JSON structure:
 
@@ -116,21 +117,6 @@ https://house-price-prediction-api-92o3.onrender.com
 
 API health is checked at `GET /health`. Predictions are requested from `POST /predict`.
 
-## API Configuration
-
-To use another API:
-
-1. Open the Streamlit sidebar.
-2. Expand **Connection Settings**.
-3. Enter an `http://` or `https://` API base URL.
-4. Confirm that `GET /health` is reachable and reports that the model and pipeline are loaded.
-
-Example local API base URL:
-
-```text
-http://127.0.0.1:5000
-```
-
 ## Input Guide
 
 | Input | Description |
@@ -142,7 +128,7 @@ http://127.0.0.1:5000
 | Total Bedrooms | Combined bedroom count for all homes in the block |
 | Population | Residents in the census block group |
 | Households | Occupied households in the block group |
-| Median Income | Income in $10,000 units, for example `8.28` means `$82,800/year` |
+| Median Household Income | Enter annual income in dollars, for example `$82,800`; the app converts it to `8.28` model units |
 
 Supported ocean proximity values:
 
@@ -182,9 +168,7 @@ The health endpoint should return enough information for the app to verify both 
 
 **The app reports that the API is offline**
 
-- Confirm the API URL in the sidebar.
-- Open `<API_URL>/health` in a browser.
-- If using a local API, make sure it is running before starting Streamlit.
+- Check the hosted prediction service's availability and try again later.
 
 **The map or map tiles do not load**
 
